@@ -711,10 +711,18 @@ class ConsolePanel(QWidget):
                 self.console_panel = console_panel
                 self.original_stdout = sys.stdout
                 self.original_stderr = sys.stderr
+                self._terminal_closed = False
 
             def write(self, text):
-                # Write to original stdout (terminal)
-                self.original_stdout.write(text)
+                # Write to original stdout (terminal). The terminal pipe can be
+                # closed (for example when the shell exits or pipes to `head`);
+                # that must not crash the GUI, and the log buffers below still
+                # receive the text.
+                if not self._terminal_closed:
+                    try:
+                        self.original_stdout.write(text)
+                    except (BrokenPipeError, ValueError):
+                        self._terminal_closed = True
                 # Also capture to appropriate log buffer
                 if text.strip():
                     # Route facet-related logs to FACETS buffer
@@ -727,7 +735,12 @@ class ConsolePanel(QWidget):
                         self.console_panel.add_studio_log(text.strip())
 
             def flush(self):
-                self.original_stdout.flush()
+                if self._terminal_closed:
+                    return
+                try:
+                    self.original_stdout.flush()
+                except (BrokenPipeError, ValueError):
+                    self._terminal_closed = True
 
         # Install stdout/stderr capture
         self.stdout_capture = StdoutCapture(self)
